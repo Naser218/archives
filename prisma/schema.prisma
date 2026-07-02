@@ -1,0 +1,440 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== CORE / IDENTITY ====================
+
+enum RoleName {
+  SUPER_ADMIN
+  GENERAL_MANAGER
+  DEPARTMENT_MANAGER
+  SALES_MANAGER
+  SALES_EMPLOYEE
+  LEGAL
+  ARCHIVE_OFFICER
+  VIEWER
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  users            User[]
+  documents        Document[]
+  correspondences  Correspondence[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         RoleName @default(SALES_EMPLOYEE)
+  title        String?
+  phone        String?
+  avatarColor  String   @default("#2563EB")
+  active       Boolean  @default(true)
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  createdAt    DateTime @default(now())
+
+  managedCustomers   Customer[]        @relation("AccountManager")
+  ownedLeads         Lead[]            @relation("LeadOwner")
+  ownedDocuments     Document[]        @relation("DocumentOwner")
+  ownedContracts     Contract[]        @relation("ContractOwner")
+  assignedTasks      Task[]            @relation("TaskAssignee")
+  createdTasks       Task[]            @relation("TaskCreator")
+  organizedMeetings  Meeting[]         @relation("MeetingOrganizer")
+  meetingParticipants MeetingParticipant[]
+  notifications      Notification[]
+  activities         Activity[]
+  notes              Note[]
+  assignedCorrespondences Correspondence[] @relation("CorrespondenceAssignee")
+  documentVersions   DocumentVersion[]
+  documentApprovals  DocumentApproval[]
+  contractApprovals  ContractApproval[]
+  conversations      ConversationParticipant[]
+  sentMessages       Message[]
+}
+
+// ==================== CRM ====================
+
+enum CustomerStatus {
+  ACTIVE
+  PROSPECT
+  INACTIVE
+  ARCHIVED
+}
+
+model Customer {
+  id              String         @id @default(cuid())
+  code            String         @unique
+  name            String
+  type            String         @default("Company") // Company | Individual
+  industry        String?
+  email           String?
+  phone           String?
+  address         String?
+  website         String?
+  status          CustomerStatus @default(PROSPECT)
+  accountManagerId String?
+  accountManager  User?          @relation("AccountManager", fields: [accountManagerId], references: [id])
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  contacts        Contact[]
+  leads           Lead[]
+  documents       Document[]
+  contracts       Contract[]
+  tasks           Task[]
+  meetings        Meeting[]
+  notifications   Notification[]
+  activities      Activity[]
+  notes           Note[]
+  invoices        Invoice[]
+  correspondences Correspondence[]
+}
+
+model Contact {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name       String
+  position   String?
+  phone      String?
+  email      String?
+  isPrimary  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+}
+
+enum LeadStage {
+  LEAD
+  QUALIFIED
+  OPPORTUNITY
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
+model Lead {
+  id         String    @id @default(cuid())
+  title      String
+  source     String?
+  value      Float     @default(0)
+  currency   String    @default("USD")
+  stage      LeadStage @default(LEAD)
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  ownerId    String?
+  owner      User?     @relation("LeadOwner", fields: [ownerId], references: [id])
+  notes      String?
+  expectedCloseDate DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+// ==================== DOCUMENTS ====================
+
+enum DocumentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+model Document {
+  id           String         @id @default(cuid())
+  number       String         @unique
+  title        String
+  category     String
+  departmentId String?
+  department   Department?    @relation(fields: [departmentId], references: [id])
+  ownerId      String?
+  owner        User?          @relation("DocumentOwner", fields: [ownerId], references: [id])
+  customerId   String?
+  customer     Customer?      @relation(fields: [customerId], references: [id])
+  contractId   String?
+  contract     Contract?      @relation(fields: [contractId], references: [id])
+  status       DocumentStatus @default(DRAFT)
+  tags         String? // comma separated
+  filePath     String
+  mimeType     String?
+  size         Int?
+  ocrText      String?
+  ocrStatus    String?        @default("PENDING") // PENDING | DONE | SKIPPED | FAILED
+  currentVersion Int          @default(1)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  versions   DocumentVersion[]
+  approvals  DocumentApproval[]
+}
+
+model DocumentVersion {
+  id          String   @id @default(cuid())
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version     Int
+  filePath    String
+  note        String?
+  uploadedById String?
+  uploadedBy  User?    @relation(fields: [uploadedById], references: [id])
+  createdAt   DateTime @default(now())
+}
+
+model DocumentApproval {
+  id          String   @id @default(cuid())
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  approverId  String?
+  approver    User?    @relation(fields: [approverId], references: [id])
+  status      String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  comment     String?
+  createdAt   DateTime @default(now())
+}
+
+// ==================== CONTRACTS ====================
+
+enum ContractStatus {
+  DRAFT
+  LEGAL_REVIEW
+  MANAGEMENT_APPROVAL
+  SIGNATURE
+  ACTIVE
+  RENEWAL_REMINDER
+  EXPIRED
+  ARCHIVED
+}
+
+model Contract {
+  id           String         @id @default(cuid())
+  number       String         @unique
+  title        String
+  customerId   String
+  customer     Customer       @relation(fields: [customerId], references: [id])
+  ownerId      String?
+  owner        User?          @relation("ContractOwner", fields: [ownerId], references: [id])
+  value        Float          @default(0)
+  currency     String         @default("USD")
+  startDate    DateTime?
+  endDate      DateTime?
+  status       ContractStatus @default(DRAFT)
+  signatureDataUrl String?
+  signedByName String?
+  signedAt     DateTime?
+  terms        String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  approvals  ContractApproval[]
+  documents  Document[]
+  tasks      Task[]
+}
+
+model ContractApproval {
+  id         String   @id @default(cuid())
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  step       String   // LEGAL_REVIEW | MANAGEMENT_APPROVAL
+  approverId String?
+  approver   User?    @relation(fields: [approverId], references: [id])
+  status     String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  comment    String?
+  createdAt  DateTime @default(now())
+}
+
+// ==================== CORRESPONDENCE ====================
+
+enum CorrespondenceDirection {
+  INCOMING
+  OUTGOING
+}
+
+enum CorrespondenceStatus {
+  NEW
+  ASSIGNED
+  REVIEW
+  ACTION
+  CLOSED
+  ARCHIVED
+}
+
+model Correspondence {
+  id           String                  @id @default(cuid())
+  number       String                  @unique
+  direction    CorrespondenceDirection
+  subject      String
+  fromParty    String?
+  toParty      String?
+  departmentId String?
+  department   Department?             @relation(fields: [departmentId], references: [id])
+  assignedToId String?
+  assignedTo   User?                   @relation("CorrespondenceAssignee", fields: [assignedToId], references: [id])
+  customerId   String?
+  customer     Customer?               @relation(fields: [customerId], references: [id])
+  status       CorrespondenceStatus    @default(NEW)
+  body         String?
+  attachmentPath String?
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+}
+
+// ==================== TASKS & CALENDAR ====================
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+  EVALUATION
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Task {
+  id           String       @id @default(cuid())
+  title        String
+  description  String?
+  assignedToId String?
+  assignedTo   User?        @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  createdById  String?
+  createdBy    User?        @relation("TaskCreator", fields: [createdById], references: [id])
+  customerId   String?
+  customer     Customer?    @relation(fields: [customerId], references: [id])
+  contractId   String?
+  contract     Contract?    @relation(fields: [contractId], references: [id])
+  dueDate      DateTime?
+  priority     TaskPriority @default(MEDIUM)
+  status       TaskStatus   @default(TODO)
+  evaluation   Int? // 1-5 rating after completion
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+model Meeting {
+  id          String   @id @default(cuid())
+  title       String
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  organizerId String?
+  organizer   User?    @relation("MeetingOrganizer", fields: [organizerId], references: [id])
+  location    String?
+  startTime   DateTime
+  endTime     DateTime
+  notes       String?
+  status      String   @default("SCHEDULED") // SCHEDULED | DONE | CANCELLED
+  createdAt   DateTime @default(now())
+
+  participants MeetingParticipant[]
+}
+
+model MeetingParticipant {
+  id        String  @id @default(cuid())
+  meetingId String
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+}
+
+// ==================== NOTIFICATIONS / ACTIVITY / NOTES / INVOICES ====================
+
+model Notification {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  type       String // CONTRACT_EXPIRING | TASK_OVERDUE | MEETING_TODAY | DOCUMENT_APPROVED | LEAD_ASSIGNED
+  title      String
+  message    String?
+  link       String?
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+}
+
+model Activity {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type       String // CREATED | MEETING | PROPOSAL | CONTRACT | DOCUMENT | SUPPORT | NOTE | TASK
+  title      String
+  description String?
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  createdAt  DateTime @default(now())
+}
+
+model Note {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  authorId   String?
+  author     User?    @relation(fields: [authorId], references: [id])
+  body       String
+  createdAt  DateTime @default(now())
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PAID
+  OVERDUE
+}
+
+model Invoice {
+  id         String        @id @default(cuid())
+  number     String        @unique
+  customerId String
+  customer   Customer      @relation(fields: [customerId], references: [id])
+  amount     Float
+  currency   String        @default("USD")
+  status     InvoiceStatus @default(UNPAID)
+  issueDate  DateTime      @default(now())
+  dueDate    DateTime?
+}
+
+// ==================== INTERNAL MESSAGING ====================
+
+model Conversation {
+  id        String   @id @default(cuid())
+  isGroup   Boolean  @default(false)
+  title     String?
+  createdAt DateTime @default(now())
+
+  participants ConversationParticipant[]
+  messages     Message[]
+}
+
+model ConversationParticipant {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id])
+  unreadCount    Int          @default(0)
+  lastReadAt     DateTime?
+  joinedAt       DateTime     @default(now())
+
+  @@unique([conversationId, userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id])
+  body           String
+  createdAt      DateTime     @default(now())
+}
